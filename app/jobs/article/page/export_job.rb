@@ -11,6 +11,10 @@ class Article::Page::ExportJob < Cms::ApplicationJob
   end
 
   def create_exporter
+    access = task.params&.[](Article::Page::ExportAccess::PARAM_KEY)
+    current_access = Article::Page::ExportAccess.for(user, site)
+    raise SS::ForbiddenError unless Article::Page::ExportAccess.covers?(current_access, access)
+
     form_id = task.params["form_id"].presence if task.params.present?
     if form_id.present? && node.respond_to?(:st_forms)
       form = node.st_forms.where(id: form_id).first
@@ -23,7 +27,7 @@ class Article::Page::ExportJob < Cms::ApplicationJob
     criteria = Article::Page.all
     criteria = criteria.site(site)
     criteria = criteria.node(node) if node
-    criteria = criteria.allow(:read, user, site: site, node: node)
+    criteria = criteria.in(group_ids: access) if access.is_a?(Array)
     # 効率を優先し id の降順に並べる
     criteria = criteria.reorder(id: -1)
 

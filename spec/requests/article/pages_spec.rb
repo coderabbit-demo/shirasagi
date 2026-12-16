@@ -11,6 +11,53 @@ describe "Article::PagesController", type: :request, dbscope: :example do
 
   let(:download_pages_path) { download_all_article_pages_path(site: site.id, cid: node.id) }
 
+  context "OAuth article export" do
+    let(:application) do
+      SS::OAuth2::Application::Confidential.create!(
+        name: unique_id, state: "enabled", client_id: unique_id, client_secret: unique_id)
+    end
+    let(:read_token) { SS::OAuth2::Token.create_token!(application, admin_user, %w(read_private_article_pages)) }
+    let(:other_token) { SS::OAuth2::Token.create_token!(application, admin_user, %w(read_other_cms_nodes)) }
+    let(:read_headers) { { "Authorization" => "Bearer #{read_token.token}" } }
+    let(:other_headers) { { "Authorization" => "Bearer #{other_token.token}" } }
+
+    it "requires article read permission to open the export form or queue an export" do
+      get download_pages_path, headers: other_headers
+      expect(response).to have_http_status(:forbidden)
+
+      post download_pages_path, params: { item: { encoding: "UTF-8" } }, headers: other_headers
+      expect(response).to have_http_status(:forbidden)
+      expect(Cms::FileGenTask.all).to be_empty
+      expect(enqueued_jobs).to be_empty
+    end
+
+    it "keeps the private read limit through the worker and the download" do
+      node.update!(group_ids: [group.id])
+      own_page = create(:article_page, cur_site: site, cur_node: node, group_ids: [group.id], state: "closed")
+      other_group = create(:ss_group)
+      create(:article_page, cur_site: site, cur_node: node, group_ids: [other_group.id], state: "closed")
+
+      post download_pages_path, params: { item: { encoding: "UTF-8" } }, headers: read_headers
+      expect(response).to have_http_status(:redirect)
+      task = Cms::FileGenTask.first
+      expect(task.params["article_read_access"]).to eq [group.id]
+
+      job = Article::Page::ExportJob.bind(site_id: site, user_id: admin_user, node_id: node, task_id: task)
+      expect { ss_perform_now(job) }.to output.to_stdout
+      expect(task.reload.state).to eq Cms::FileGenTask::STATE_COMPLETED
+
+      download_path = sns_apis_file_gen_task_download_path(id: task)
+      get download_path, headers: other_headers
+      expect(response).to have_http_status(:forbidden)
+
+      get download_path, headers: read_headers
+      expect(response).to have_http_status(:ok)
+      names = nil
+      SS::Csv.open(StringIO.new(response.body)) { |csv| names = csv.read[Article::Page.t(:name)] }
+      expect(names).to eq [own_page.name]
+    end
+  end
+
   context "admin user" do
     before do
       # get and save  auth token
