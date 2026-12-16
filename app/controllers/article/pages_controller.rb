@@ -29,6 +29,9 @@ class Article::PagesController < ApplicationController
   public
 
   def download_all
+    access = Article::Page::ExportAccess.for(@cur_user, @cur_site)
+    raise "403" unless access && @model.allowed?(:read, @cur_user, site: @cur_site, node: @cur_node)
+
     @item = Article::Page::ExporterParam.new(fix_params)
     if request.get? || request.head?
       render template: "file_gen", layout: "ss/item_frame"
@@ -42,10 +45,11 @@ class Article::PagesController < ApplicationController
     end
 
     task = Cms::FileGenTask.new(cur_site: @cur_site, cur_user: @cur_user)
-    task.name = "article_pages_download_#{@cur_user.id}"
+    task.name = "#{Article::Page::ExportAccess::TASK_NAME_PREFIX}#{@cur_user.id}"
     task.file_basename = "article_pages"
     task.file_format = "csv"
     task.params = @item.attributes.as_json.compact
+    task.params[Article::Page::ExportAccess::PARAM_KEY] = access
     task.save!
 
     job_class = Article::Page::ExportJob.bind(site_id: @cur_site, user_id: @cur_user, node_id: @cur_node, task_id: task)

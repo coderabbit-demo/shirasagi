@@ -12,7 +12,7 @@ describe Article::Page::ExportJob, dbscope: :example do
     task.name = "article_pages_download_#{user.id}"
     task.file_basename = "article_pages"
     task.file_format = "csv"
-    task.params = { "encoding" => "UTF-8", "form_id" => form.id.to_s, "truncate" => "yes" }
+    task.params = { "encoding" => "UTF-8", "form_id" => form.id.to_s, "truncate" => "yes", "article_read_access" => "all" }
     task.save!
     task
   end
